@@ -128,6 +128,8 @@
   current minors (15.20, 16.16, 17.12, 18.7), which the packages are built
   against; an image whose server is older than its library's headers cannot
   preload it. A failed image check now shows the server's log.
+- **url 2.5.9** (through pgrx's build script and pgrx-tests; not in the
+  library), for RUSTSEC-2026-0592.
 
 ### Documentation
 
