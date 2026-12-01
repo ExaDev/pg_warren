@@ -19,7 +19,7 @@ use super::args::bound;
 use super::stats::Recorder;
 use super::{entry, TraversalSqlError};
 use crate::cache::{cached, resolve, CachedIds, LoadedVersion};
-use crate::external_ids::{dense_ids, elements, external};
+use crate::external_ids::{dense_ids, elements, external, filter_array};
 use crate::interrupts::PostgresInterrupts;
 use crate::selection::{direction, relations};
 use crate::source::with_id_type;
@@ -51,7 +51,7 @@ fn bfs(
     max_depth: Option<i32>,
     direction: Option<&str>,
     rels: Option<Vec<Option<String>>>,
-    node_filter: Option<AnyArray>,
+    node_filter: Option<AnyElement>,
     max_results: Option<i64>,
     version: Option<i64>,
 ) -> TableIterator<
@@ -131,7 +131,7 @@ struct Request<'a> {
     max_depth: Option<i32>,
     direction: Option<&'a str>,
     rels: Option<Vec<Option<String>>>,
-    node_filter: Option<AnyArray>,
+    node_filter: Option<AnyElement>,
     max_results: Option<i64>,
     /// Whether levels may be pulled: a reachable set, which reports
     /// no `via` and promises no order within a depth.
@@ -188,6 +188,7 @@ impl<E: CachedIds, R> LevelRows<E, R> {
         let starts = dense_ids(&loaded.id_map, &starts);
         let filter = match request.node_filter {
             Some(filter) => {
+                let (filter, _) = filter_array("node_filter", filter, E::ID_TYPE.sql_name())?;
                 let members = elements::<E>(request.graph, "node_filter", filter)?;
                 let id_space = loaded.id_map.id_space();
                 Some(NodeSet::from_dense_ids(id_space, dense_ids(&loaded.id_map, &members))?)

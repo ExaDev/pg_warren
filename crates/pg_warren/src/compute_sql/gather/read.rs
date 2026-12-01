@@ -12,7 +12,7 @@
 use std::borrow::Borrow;
 
 use pgrx::prelude::*;
-use pgrx::{AnyElement, FromDatum, IntoDatum};
+use pgrx::{FromDatum, IntoDatum};
 use warren_core::compute::{Bytes, Element, Messages};
 use warren_core::graph::DenseId;
 
@@ -89,14 +89,13 @@ pub(super) fn payload(
     node: DenseId,
     row: &Row<'_>,
 ) -> Result<(), ComputeSqlError> {
-    let Some(value) = row.get::<AnyElement>(2)? else {
+    let Some(value) = row.get_datum_by_ordinal(2)? else {
         return Ok(());
     };
-    // SAFETY: the value is a text or bytea datum, a varlena; detoasting
-    // returns it, or a palloc'd copy in the batch's memory context, which
-    // is freed after it is read.
+    // SAFETY: the tuple owns this text or bytea datum while the row is
+    // borrowed. A detoasted copy lives in the batch's memory context.
     unsafe {
-        let stored = value.datum().cast_mut_ptr::<pg_sys::varlena>();
+        let stored = value.cast_mut_ptr::<pg_sys::varlena>();
         let detoasted = pg_sys::pg_detoast_datum_packed(stored);
         let pushed = messages.push(node, pgrx::varlena::varlena_to_byte_slice(detoasted));
         if detoasted != stored {
@@ -115,13 +114,13 @@ pub(super) fn binary(
     node: DenseId,
     row: &Row<'_>,
 ) -> Result<(), ComputeSqlError> {
-    let Some(value) = row.get::<AnyElement>(2)? else {
+    let Some(value) = row.get_datum_by_ordinal(2)? else {
         return Ok(());
     };
-    // SAFETY: `send` is the binary send function of the value's type; it
-    // returns a palloc'd bytea, read and freed here.
+    // SAFETY: the datum lives in the current tuple. Its type's send
+    // function returns a palloc'd bytea, copied into messages and freed here.
     unsafe {
-        let sent = pg_sys::OidSendFunctionCall(send, value.datum());
+        let sent = pg_sys::OidSendFunctionCall(send, value);
         let pushed = messages.push(node, pgrx::varlena::varlena_to_byte_slice(sent));
         pg_sys::pfree(sent.cast());
         pushed?;
