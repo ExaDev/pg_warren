@@ -150,7 +150,7 @@ pub(crate) struct Gone;
 pub(crate) fn unpin(pins: &[AtomicU32], ticket: Ticket) {
     if let Some(count) = pins.get(ticket.slot) {
         // A pin never ends twice; `None` (no pin) leaves the count at 0.
-        let _ = count.fetch_update(Ordering::Release, Ordering::Relaxed, |n| n.checked_sub(1));
+        let _ = count.try_update(Ordering::Release, Ordering::Relaxed, |n| n.checked_sub(1));
     }
 }
 

@@ -19,7 +19,7 @@ fn grant(asked: u32, cap: u32, in_use: u32) -> u32 {
 /// number taken, 0 while none is free.
 fn take(count: &AtomicU32, asked: u32, cap: u32) -> u32 {
     let mut taken = 0;
-    let _ = count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |in_use| {
+    let _ = count.try_update(Ordering::AcqRel, Ordering::Acquire, |in_use| {
         taken = grant(asked, cap, in_use);
         (taken > 0).then(|| in_use.saturating_add(taken))
     });
@@ -41,7 +41,7 @@ pub(super) fn take_waiting(count: &AtomicU32, asked: u32, cap: u32, mut wait: im
 
 /// Gives `threads` back to `count`.
 pub(super) fn give_back(count: &AtomicU32, threads: u32) {
-    let _ = count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |in_use| {
+    let _ = count.try_update(Ordering::AcqRel, Ordering::Acquire, |in_use| {
         Some(in_use.saturating_sub(threads))
     });
 }
