@@ -72,6 +72,20 @@ pub(crate) fn element_widened<E: IdDatum>(
     }
 }
 
+/// Reads a SQL `"any"` filter as an array and returns its element type.
+/// Check the type before constructing `AnyArray`, which can detoast the datum.
+pub(crate) fn filter_array(
+    argument: &'static str,
+    value: AnyElement,
+    example: &str,
+) -> Result<(AnyArray, pg_sys::Oid), ExternalIdError> {
+    let element = element_type(argument, value.oid(), example)?;
+    // SAFETY: the non-NULL argument has an array type and lives for the call.
+    let array = unsafe { AnyArray::from_polymorphic_datum(value.datum(), false, value.oid()) }
+        .ok_or(ExternalIdError::Null(argument))?;
+    Ok((array, element))
+}
+
 /// The non-NULL external ids `array` holds, checked to be an array of the
 /// graph's id type.
 pub(crate) fn elements<E: IdDatum>(
@@ -149,7 +163,7 @@ pub(crate) fn external_array<E: IdDatum>(id_map: &IdMap<E>, path: &[DenseId]) ->
 
 /// The element type of array type `oid`; an error naming `argument` if
 /// `oid` is not an array type (`example` is the id type to suggest).
-pub(crate) fn element_type(
+fn element_type(
     argument: &'static str,
     oid: pg_sys::Oid,
     example: &str,

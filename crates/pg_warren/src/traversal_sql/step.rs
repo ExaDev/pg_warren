@@ -13,13 +13,13 @@ use std::borrow::Borrow;
 
 use pgrx::heap_tuple::PgHeapTuple;
 use pgrx::prelude::*;
-use pgrx::{AllocatedByRust, AnyArray, Array};
+use pgrx::{AllocatedByRust, AnyElement, Array};
 use warren_core::traversal::{HopRange, NodeSet, Step};
 
 use super::ids::parse;
 use super::{entry, TraversalSqlError};
 use crate::cache::{CachedIds, LoadedVersion};
-use crate::external_ids::{element_type, with_datums};
+use crate::external_ids::{filter_array, with_datums};
 use crate::selection::{direction, relations};
 
 pgrx::extension_sql!(
@@ -104,7 +104,7 @@ STABLE PARALLEL SAFE LANGUAGE c AS 'MODULE_PATHNAME', 's_wrapper';
 fn s(
     rels: Option<Vec<Option<String>>>,
     direction: Option<&str>,
-    filter: Option<AnyArray>,
+    filter: Option<AnyElement>,
     min_hops: Option<i32>,
     max_hops: Option<i32>,
 ) -> pgrx::composite_type!('static, "warren.step") {
@@ -112,7 +112,7 @@ fn s(
         let mut step = PgHeapTuple::new_composite_type("warren.step")
             .map_err(|error| TraversalSqlError::Step(error.to_string()))?;
         let filter = match filter {
-            Some(filter) => Some(texts(&filter)?),
+            Some(filter) => Some(texts(filter)?),
             None => None,
         };
         let fields = [
@@ -130,14 +130,14 @@ fn s(
 }
 
 /// The elements of `array` as text, in their type's output format.
-fn texts(array: &AnyArray) -> Result<Vec<Option<String>>, TraversalSqlError> {
-    let element = element_type("filter", array.oid(), "bigint")?;
+fn texts(filter: AnyElement) -> Result<Vec<Option<String>>, TraversalSqlError> {
+    let (array, element) = filter_array("filter", filter, "bigint")?;
     let mut output = pg_sys::Oid::INVALID;
     let mut varlena = false;
     // SAFETY: the out-pointers point to live locals; an unknown type raises
     // an ERROR.
     unsafe { pg_sys::getTypeOutputInfo(element, &mut output, &mut varlena) };
-    Ok(with_datums(array, |datums| {
+    Ok(with_datums(&array, |datums| {
         datums
             .map(|value| {
                 value.map(|datum| {
