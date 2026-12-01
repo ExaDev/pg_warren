@@ -485,9 +485,8 @@ mod tests {
         Ok(())
     }
 
-    /// Reading messages holds no Postgres memory per row: what a row's
-    /// send function allocates (an array's detoasted copy and I/O state)
-    /// is freed with its batch, not held until the read ends.
+    /// Both a type's binary send function and a text payload are read
+    /// within the batch that owns the message.
     #[pg_test]
     fn reading_messages_holds_no_memory_per_row() -> Result<(), Error> {
         ring("big", 20_000, 2)?;
@@ -500,33 +499,36 @@ mod tests {
         let (mut send, mut varlena) = (pg_sys::Oid::INVALID, false);
         // SAFETY: the out-pointers point to live locals.
         unsafe { pg_sys::getTypeBinaryOutputInfo(pg_sys::INT4ARRAYOID, &mut send, &mut varlena) };
-        let (rows, first_batch, peak) = with_pinned_snapshot(|| {
-            entry(|caller| {
-                let vectors = Vectors::<FixedKeys<i64>>::open(resolve("big", None, "read")?)?;
-                let mut messages = Messages::<Bytes>::new(&vectors.memory)?;
-                let (before, mut rows, mut first_batch, mut peak) = (allocated(), 0, 0, 0);
-                read::from_query(
-                    &vectors,
-                    caller,
-                    "SELECT id, m FROM big_messages",
-                    |node, row| {
-                        read::binary(send, &mut messages, node, row)?;
+        for (query, send) in [
+            ("SELECT id, m FROM big_messages", Some(send)),
+            ("SELECT id, m::text FROM big_messages", None),
+        ] {
+            let (rows, first_batch, peak) = with_pinned_snapshot(|| {
+                entry(|caller| {
+                    let vectors = Vectors::<FixedKeys<i64>>::open(resolve("big", None, "read")?)?;
+                    let mut messages = Messages::<Bytes>::new(&vectors.memory)?;
+                    let (before, mut rows, mut first_batch, mut peak) = (allocated(), 0, 0, 0);
+                    read::from_query(&vectors, caller, query, |node, row| {
+                        match send {
+                            Some(send) => read::binary(send, &mut messages, node, row)?,
+                            None => read::payload(&mut messages, node, row)?,
+                        }
                         peak = peak.max(allocated().saturating_sub(before));
                         rows += 1;
                         if rows == 10_000 {
                             first_batch = peak;
                         }
                         Ok(())
-                    },
-                )?;
-                Ok((rows, first_batch, peak))
-            })
-        });
-        assert_eq!(rows, 100_000);
-        assert!(
-            peak <= first_batch + (256 << 10),
-            "{peak} bytes allocated while reading, {first_batch} after the first batch"
-        );
+                    })?;
+                    Ok((rows, first_batch, peak))
+                })
+            });
+            assert_eq!(rows, 100_000);
+            assert!(
+                peak <= first_batch + (256 << 10),
+                "{query}: {peak} bytes allocated while reading, {first_batch} after the first batch"
+            );
+        }
         Ok(())
     }
 }
